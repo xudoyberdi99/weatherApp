@@ -1,61 +1,114 @@
 <template>
-  <div id="app" :class="typeof weather.main !='undefined' && weather.main.temp >15 ? 'warm' : ' ' ">
+  <div class="app" :class="{ warm: isWarm }">
     <main>
-      <div class="search-box">
-        <input type="text" class="search-bar" placeholder="Search..." v-model="query" @keypress="showWeather">
-      </div>
-      <div class="weather-wrap" v-if="typeof weather.main !='undefined'">
-
+      <form class="search-box" @submit.prevent="showWeather">
+        <input
+          type="text"
+          class="search-bar"
+          placeholder="Search..."
+          aria-label="City"
+          v-model="query"
+        >
+        <p v-if="error" class="message" role="alert">{{ error }}</p>
+        <p v-else-if="loading" class="message">Loading...</p>
+      </form>
+      <div class="weather-wrap" v-if="weather">
         <div class="location-box">
-          <div class="location">{{weather.name}}, {{weather.sys.country}}</div>
-          <div class="date">{{dateBulider()}}</div>
+          <div class="location">{{ weather.place }}</div>
+          <div class="date">{{ formatDate() }}</div>
         </div>
-        <div class="weater-box">
-          <div class="temp">{{Math.round(weather.main.temp)}}</div>
-          <div class="weather">{{weather.weather[0].main}}</div>
+        <div class="weather-box">
+          <div class="temp">{{ Math.round(weather.temp) }}°</div>
+          <div class="weather">{{ weather.condition }}</div>
         </div>
       </div>
     </main>
+    <footer class="credit">
+      Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a>
+    </footer>
   </div>
 </template>
 
 <script>
+const GEOCODING_URL = 'https://geocoding-api.open-meteo.com/v1/search'
+const FORECAST_URL = 'https://api.open-meteo.com/v1/forecast'
+
+// WMO weather codes: https://open-meteo.com/en/docs
+function describeWeather(code) {
+  if (code === 0) return 'Clear'
+  if (code <= 2) return 'Partly cloudy'
+  if (code === 3) return 'Overcast'
+  if (code === 45 || code === 48) return 'Fog'
+  if (code >= 51 && code <= 57) return 'Drizzle'
+  if (code >= 61 && code <= 67) return 'Rain'
+  if (code >= 71 && code <= 77) return 'Snow'
+  if (code >= 80 && code <= 82) return 'Rain showers'
+  if (code === 85 || code === 86) return 'Snow showers'
+  if (code >= 95) return 'Thunderstorm'
+  return ''
+}
+
+async function getJson(url, params) {
+  const res = await fetch(`${url}?${new URLSearchParams(params)}`)
+  if (!res.ok) throw new Error(`Request failed with status ${res.status}`)
+  return res.json()
+}
+
 export default {
   name: 'App',
-  data(){
+  data() {
     return {
-      api_key: '017fa5dbbbacc1d3483b06f6c5598205',
-      url_base: 'https://api.openweathermap.org/data/2.5/',
-      query:'',
-      weather: {},
+      query: '',
+      weather: null,
+      error: '',
+      loading: false,
     }
   },
-  methods:{
-    showWeather(e){
-      if(e.key == 'Enter'){
-            fetch(`${this.url_base}weather?q=${this.query}&units=metric&APPID=${this.api_key}`)
-            .then(res => { return res.json() }).then(this.setResults)
+  computed: {
+    isWarm() {
+      return this.weather !== null && this.weather.temp > 15
+    },
+  },
+  methods: {
+    async showWeather() {
+      const city = this.query.trim()
+      if (!city || this.loading) return
+
+      this.error = ''
+      this.loading = true
+      try {
+        const { results } = await getJson(GEOCODING_URL, { name: city, count: 1 })
+        if (!results || !results.length) {
+          this.weather = null
+          this.error = 'City not found.'
+          return
+        }
+
+        const { name, country_code, latitude, longitude } = results[0]
+        const { current } = await getJson(FORECAST_URL, {
+          latitude,
+          longitude,
+          current: 'temperature_2m,weather_code',
+        })
+        this.weather = {
+          place: [name, country_code].filter(Boolean).join(', '),
+          temp: current.temperature_2m,
+          condition: describeWeather(current.weather_code),
+        }
+      } catch {
+        this.weather = null
+        this.error = 'Could not load the weather. Try again later.'
+      } finally {
+        this.loading = false
       }
-      console.log(fetch)
     },
-    setResults(results){
-      this.weather = results
+    formatDate() {
+      const d = new Date()
+      const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+      const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+      return `${days[d.getDay()]} ${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`
     },
-    dateBulider(){
-      let d=new Date()
-      let months=["January", "February", "March", "April","May","June","July","August","September", "October","November","December"];
-      let days=["Sunday","Monday", "Tuesday", "Wednesday","Thursday", "Friday","Saturday"];
-
-      let day=days[d.getDay()]
-      let date=d.getDate()
-      let month=months[d.getMonth()]
-      let year=d.getFullYear()
-
-      return `${day} ${date} ${month} ${year}`
-    }
-
-  }
- 
+  },
 }
 </script>
 
@@ -66,16 +119,14 @@ export default {
   box-sizing: border-box;
 }
 body {
-  font-family: 'montserrat', sans-serif;
+  font-family: system-ui, sans-serif;
 }
-#app {
-  background-image: url('./assets/could.jpg');
-  background-size: cover;
-  background-position: center;
-  transition: .4s;
+.app {
+  position: relative;
+  background-image: linear-gradient(160deg, #4b79a1, #283e51);
 }
-#app.warm {
-  background-image: url('./assets/warm.jpg');
+.app.warm {
+  background-image: linear-gradient(160deg, #f6a04d, #c8452f);
 }
 main {
   display: grid;
@@ -106,6 +157,12 @@ main {
   background-color: rgba(255,255,255, .75);
   border-radius: 16px 0px 16px 0px ;
 }
+.search-box .message {
+  margin-top: 16px;
+  color: #fff;
+  font-size: 18px;
+  text-shadow: 1px 2px rgba(0,0,0,.25);
+}
 .location-box .location {
   margin-top: 10vh;
   color: #fff;
@@ -120,10 +177,10 @@ main {
   font-weight: 300;
   text-align: center;
 }
-.weater-box {
+.weather-box {
   text-align: center;
 }
-.weater-box .temp {
+.weather-box .temp {
   display: inline-block;
   padding: 10px 25px;
   color: #fff;
@@ -141,5 +198,34 @@ main {
   font-weight: 700;
   font-style: italic;
   text-shadow: 3px 6px rgba(0,0,0,.25);
+}
+.credit {
+  position: absolute;
+  bottom: 10px;
+  width: 100%;
+  color: #fff;
+  font-size: 13px;
+  text-align: center;
+}
+.credit a {
+  color: inherit;
+}
+@media (max-width: 700px) {
+  main {
+    grid-template-columns: 100%;
+    align-content: start;
+  }
+  .search-box {
+    width: 100%;
+  }
+  .search-box .search-bar {
+    margin-top: 5vh;
+  }
+  .location-box .location {
+    margin-top: 5vh;
+  }
+  .weather-box .temp {
+    font-size: 72px;
+  }
 }
 </style>
