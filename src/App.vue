@@ -1,112 +1,103 @@
 <template>
-  <div class="app" :class="{ warm: isWarm }">
-    <main>
-      <form class="search-box" @submit.prevent="showWeather">
+  <div class="app" :class="`sky-${sky}`">
+    <header>
+      <form class="search" role="search" @submit.prevent="search(query)">
         <input
-          type="text"
-          class="search-bar"
-          placeholder="Search..."
+          type="search"
+          placeholder="Search for a city"
           aria-label="City"
+          autocomplete="off"
+          enterkeyhint="search"
           v-model="query"
         >
-        <p v-if="error" class="message" role="alert">{{ error }}</p>
-        <p v-else-if="loading" class="message">Loading...</p>
+        <button type="submit" :disabled="loading">{{ loading ? 'Loading' : 'Search' }}</button>
       </form>
-      <div class="weather-wrap" v-if="weather">
-        <div class="location-box">
-          <div class="location">{{ weather.place }}</div>
-          <div class="date">{{ formatDate() }}</div>
+      <p v-if="error" class="error" role="alert">{{ error }}</p>
+    </header>
+
+    <main v-if="weather" :aria-busy="loading">
+      <section class="now">
+        <h1>{{ weather.name }}</h1>
+        <p class="when">{{ subtitle }}</p>
+        <div class="reading">
+          <WeatherIcon class="now-icon" :kind="weather.kind" :night="!weather.isDay" />
+          <p class="temp">{{ temp(weather.temp) }}</p>
         </div>
-        <div class="weather-box">
-          <div class="temp">{{ Math.round(weather.temp) }}°</div>
-          <div class="weather">{{ weather.condition }}</div>
-        </div>
-      </div>
+        <p class="condition">{{ weather.label }}</p>
+        <dl>
+          <div><dt>Feels like</dt><dd>{{ temp(weather.feelsLike) }}</dd></div>
+          <div><dt>Humidity</dt><dd>{{ Math.round(weather.humidity) }}%</dd></div>
+          <div><dt>Wind</dt><dd>{{ Math.round(weather.wind) }} m/s</dd></div>
+        </dl>
+      </section>
+      <WeekForecast :days="weather.days" />
     </main>
-    <footer class="credit">
+
+    <main v-else class="start">
+      <h1>What’s the weather like in…</h1>
+      <ul>
+        <li v-for="city in cities" :key="city">
+          <button type="button" :disabled="loading" @click="search(city)">{{ city }}</button>
+        </li>
+      </ul>
+    </main>
+
+    <footer>
       Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a>
     </footer>
   </div>
 </template>
 
 <script>
-const GEOCODING_URL = 'https://geocoding-api.open-meteo.com/v1/search'
-const FORECAST_URL = 'https://api.open-meteo.com/v1/forecast'
-
-// WMO weather codes: https://open-meteo.com/en/docs
-function describeWeather(code) {
-  if (code === 0) return 'Clear'
-  if (code <= 2) return 'Partly cloudy'
-  if (code === 3) return 'Overcast'
-  if (code === 45 || code === 48) return 'Fog'
-  if (code >= 51 && code <= 57) return 'Drizzle'
-  if (code >= 61 && code <= 67) return 'Rain'
-  if (code >= 71 && code <= 77) return 'Snow'
-  if (code >= 80 && code <= 82) return 'Rain showers'
-  if (code === 85 || code === 86) return 'Snow showers'
-  if (code >= 95) return 'Thunderstorm'
-  return ''
-}
-
-async function getJson(url, params) {
-  const res = await fetch(`${url}?${new URLSearchParams(params)}`)
-  if (!res.ok) throw new Error(`Request failed with status ${res.status}`)
-  return res.json()
-}
+import WeatherIcon from './components/WeatherIcon.vue'
+import WeekForecast from './components/WeekForecast.vue'
+import { WeatherError, formatDate, formatTemp, loadWeather } from './weather'
 
 export default {
   name: 'App',
+  components: { WeatherIcon, WeekForecast },
   data() {
     return {
       query: '',
       weather: null,
       error: '',
       loading: false,
+      cities: ['Tashkent', 'Samarkand', 'Bukhara', 'Nukus', 'Fergana'],
     }
   },
   computed: {
-    isWarm() {
-      return this.weather !== null && this.weather.temp > 15
+    sky() {
+      if (!this.weather) return 'clear'
+      const { kind, isDay, temp } = this.weather
+      if (kind === 'storm') return 'storm'
+      if (!isDay) return 'night'
+      if (kind === 'clear' || kind === 'partly') return temp > 15 ? 'warm' : 'clear'
+      return kind === 'rain' ? 'rain' : 'pale'
+    },
+    subtitle() {
+      const { country, date, time } = this.weather
+      const day = formatDate(date, { weekday: 'long', day: 'numeric', month: 'long' })
+      return [country, day, time].filter(Boolean).join(', ')
     },
   },
   methods: {
-    async showWeather() {
-      const city = this.query.trim()
+    temp: formatTemp,
+    async search(text) {
+      const city = text.trim()
       if (!city || this.loading) return
 
+      this.query = city
       this.error = ''
       this.loading = true
       try {
-        const { results } = await getJson(GEOCODING_URL, { name: city, count: 1 })
-        if (!results || !results.length) {
-          this.weather = null
-          this.error = 'City not found.'
-          return
-        }
-
-        const { name, country_code, latitude, longitude } = results[0]
-        const { current } = await getJson(FORECAST_URL, {
-          latitude,
-          longitude,
-          current: 'temperature_2m,weather_code',
-        })
-        this.weather = {
-          place: [name, country_code].filter(Boolean).join(', '),
-          temp: current.temperature_2m,
-          condition: describeWeather(current.weather_code),
-        }
-      } catch {
-        this.weather = null
-        this.error = 'Could not load the weather. Try again later.'
+        this.weather = await loadWeather(city)
+      } catch (e) {
+        this.error = e instanceof WeatherError
+          ? e.message
+          : 'Could not load the weather. Check your connection and try again.'
       } finally {
         this.loading = false
       }
-    },
-    formatDate() {
-      const d = new Date()
-      const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
-      const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-      return `${days[d.getDay()]} ${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`
     },
   },
 }
@@ -118,114 +109,228 @@ export default {
   padding: 0;
   box-sizing: border-box;
 }
-body {
-  font-family: system-ui, sans-serif;
-}
 .app {
-  position: relative;
-  background-image: linear-gradient(160deg, #4b79a1, #283e51);
+  --ink: #0e2a47;
+  --ink-soft: rgba(14, 42, 71, .78);
+  --rule: rgba(14, 42, 71, .2);
+  --field: rgba(255, 255, 255, .6);
+  --sun: #ffc62e;
+  --moon: #f3e7b8;
+  --cloud: #fff;
+  --sky: #a9d8f5;
+
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 28px max(24px, calc((100vw - 1120px) / 2));
+  color: var(--ink);
+  background-color: var(--sky);
+  font-family: 'Bricolage Grotesque Variable', system-ui, sans-serif;
+  line-height: 1.3;
+  transition: background-color .5s;
 }
-.app.warm {
-  background-image: linear-gradient(160deg, #f6a04d, #c8452f);
+.sky-warm {
+  --sky: #ffcf87;
+  --sun: #f4581c;
+  --ink: #43190a;
+  --ink-soft: rgba(67, 25, 10, .82);
+  --rule: rgba(67, 25, 10, .2);
+}
+.sky-pale {
+  --sky: #cbd8e1;
+  --sun: #f0b323;
+}
+.sky-rain,
+.sky-storm,
+.sky-night {
+  --ink: #f4f8fc;
+  --ink-soft: rgba(244, 248, 252, .82);
+  --rule: rgba(244, 248, 252, .25);
+  --field: rgba(255, 255, 255, .14);
+}
+.sky-rain {
+  --sky: #2f5673;
+  --cloud: #b9cddb;
+}
+.sky-storm {
+  --sky: #33304d;
+  --cloud: #a7a4c4;
+}
+.sky-night {
+  --sky: #13204a;
+  --cloud: #8d9cc9;
+}
+.search {
+  display: flex;
+  gap: 8px;
+  max-width: 460px;
+}
+input,
+button {
+  color: inherit;
+  font: inherit;
+  font-size: 17px;
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--field);
+  appearance: none;
+}
+.search input::-webkit-search-cancel-button {
+  display: none;
+}
+.search input::placeholder {
+  color: var(--ink-soft);
+  opacity: 1;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: progress;
+}
+.search button {
+  min-width: 96px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 10px;
+  color: var(--sky);
+  background: var(--ink);
+  font-weight: 600;
+}
+:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
+.error {
+  margin-top: 12px;
+  font-size: 17px;
+  font-weight: 600;
 }
 main {
   display: grid;
-  grid-template-columns: 50% 50%;
-  min-height: 100vh;
-  padding: 25px;
-  background-image: linear-gradient(rgba(0,0,0,.2),rgba(0,0,0,.5));
+  grid-template-columns: 1.1fr 1fr;
+  gap: 72px;
+  align-items: center;
+  flex: 1;
+  padding: 40px 0;
 }
-.search-box {
-  width: 90%;
-}
-.search-box .search-bar {
-  margin-top: 30vh;
-  display: block;
-  width: 100%;
-  padding: 15px;
-  color: #3d3434;
-  font-size: 20px;
-  border: none;
-  background: none;
-  outline: none;
-  appearance: none;
-  background-color: rgba(255, 255, 255, .5);
-  border-radius: 0px 16px 0px 16px;
-}
-.search-box .search-bar:focus {
-  box-shadow: 0px 0px 16px rgba(0,0,0,.25);
-  background-color: rgba(255,255,255, .75);
-  border-radius: 16px 0px 16px 0px ;
-}
-.search-box .message {
-  margin-top: 16px;
-  color: #fff;
-  font-size: 18px;
-  text-shadow: 1px 2px rgba(0,0,0,.25);
-}
-.location-box .location {
-  margin-top: 10vh;
-  color: #fff;
-  font-size: 32px;
-  font-weight: 500;
-  text-align: center;
-  text-shadow: 1px 3px rgba(0,0,0,.25);
-}
-.location-box .date {
-  color: #fff;
-  font-size: 20px;
-  font-weight: 300;
-  text-align: center;
-}
-.weather-box {
-  text-align: center;
-}
-.weather-box .temp {
-  display: inline-block;
-  padding: 10px 25px;
-  color: #fff;
-  font-size: 100px;
-  font-weight: 900;
-  text-shadow: 3px 6px rgba(0,0,0,.25);
-  background-color: rgba(255,255,255, .25);
-  border-radius: 16px;
-  margin: 30px 0;
-  box-shadow: 3px 6px rgba(0,0,0,.25);
-}
-.weather-box .weather{
-  color: #fff;
-  font-size: 28px;
+.now h1 {
+  font-size: clamp(34px, 4.5vw, 54px);
   font-weight: 700;
-  font-style: italic;
-  text-shadow: 3px 6px rgba(0,0,0,.25);
+  line-height: 1.05;
+  letter-spacing: -.02em;
+  overflow-wrap: anywhere;
 }
-.credit {
-  position: absolute;
-  bottom: 10px;
-  width: 100%;
-  color: #fff;
-  font-size: 13px;
-  text-align: center;
+.when {
+  margin-top: 8px;
+  color: var(--ink-soft);
+  font-size: 18px;
 }
-.credit a {
+.reading {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin: 28px 0 12px;
+}
+.now-icon {
+  flex: none;
+  width: clamp(92px, 13vw, 156px);
+}
+.temp {
+  font-size: clamp(104px, 15vw, 190px);
+  font-weight: 700;
+  line-height: .9;
+  letter-spacing: -.025em;
+}
+.condition {
+  font-size: 28px;
+  font-weight: 600;
+}
+.now dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 40px;
+  margin-top: 28px;
+}
+.now dt {
+  color: var(--ink-soft);
+  font-size: 16px;
+}
+.now dd {
+  font-size: 22px;
+  font-weight: 600;
+}
+.start {
+  display: block;
+  flex: 1;
+  padding-top: 12vh;
+}
+.start h1 {
+  max-width: 12em;
+  margin-bottom: 20px;
+  font-size: 24px;
+  font-weight: 500;
+}
+.start ul {
+  list-style: none;
+}
+.start li button {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  font-size: clamp(40px, 7vw, 76px);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -.03em;
+  text-align: left;
+}
+.start li button:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 4px;
+  text-underline-offset: 8px;
+}
+footer {
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+footer a {
   color: inherit;
 }
-@media (max-width: 700px) {
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (max-width: 860px) {
+  .app {
+    padding: 20px;
+  }
   main {
-    grid-template-columns: 100%;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 44px;
     align-content: start;
+    padding: 32px 0;
   }
-  .search-box {
-    width: 100%;
+  .start {
+    padding-top: 8vh;
   }
-  .search-box .search-bar {
-    margin-top: 5vh;
+  .search {
+    max-width: none;
   }
-  .location-box .location {
-    margin-top: 5vh;
-  }
-  .weather-box .temp {
-    font-size: 72px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .app {
+    transition: none;
   }
 }
 </style>
