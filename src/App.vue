@@ -14,21 +14,45 @@
       </form>
       <div class="weather-wrap" v-if="weather">
         <div class="location-box">
-          <div class="location">{{ weather.name }}, {{ weather.sys.country }}</div>
+          <div class="location">{{ weather.place }}</div>
           <div class="date">{{ formatDate() }}</div>
         </div>
         <div class="weather-box">
-          <div class="temp">{{ Math.round(weather.main.temp) }}°</div>
-          <div class="weather">{{ weather.weather[0].main }}</div>
+          <div class="temp">{{ Math.round(weather.temp) }}°</div>
+          <div class="weather">{{ weather.condition }}</div>
         </div>
       </div>
     </main>
+    <footer class="credit">
+      Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a>
+    </footer>
   </div>
 </template>
 
 <script>
-const API_KEY = process.env.VUE_APP_OPENWEATHER_API_KEY
-const API_URL = 'https://api.openweathermap.org/data/2.5/weather'
+const GEOCODING_URL = 'https://geocoding-api.open-meteo.com/v1/search'
+const FORECAST_URL = 'https://api.open-meteo.com/v1/forecast'
+
+// WMO weather codes: https://open-meteo.com/en/docs
+function describeWeather(code) {
+  if (code === 0) return 'Clear'
+  if (code <= 2) return 'Partly cloudy'
+  if (code === 3) return 'Overcast'
+  if (code === 45 || code === 48) return 'Fog'
+  if (code >= 51 && code <= 57) return 'Drizzle'
+  if (code >= 61 && code <= 67) return 'Rain'
+  if (code >= 71 && code <= 77) return 'Snow'
+  if (code >= 80 && code <= 82) return 'Rain showers'
+  if (code === 85 || code === 86) return 'Snow showers'
+  if (code >= 95) return 'Thunderstorm'
+  return ''
+}
+
+async function getJson(url, params) {
+  const res = await fetch(`${url}?${new URLSearchParams(params)}`)
+  if (!res.ok) throw new Error(`Request failed with status ${res.status}`)
+  return res.json()
+}
 
 export default {
   name: 'App',
@@ -42,7 +66,7 @@ export default {
   },
   computed: {
     isWarm() {
-      return this.weather !== null && this.weather.main.temp > 15
+      return this.weather !== null && this.weather.temp > 15
     },
   },
   methods: {
@@ -51,33 +75,32 @@ export default {
       if (!city || this.loading) return
 
       this.error = ''
-      if (!API_KEY) {
-        this.error = 'API key is missing. See README.md.'
-        return
-      }
-
       this.loading = true
       try {
-        const params = new URLSearchParams({ q: city, units: 'metric', appid: API_KEY })
-        const res = await fetch(`${API_URL}?${params}`)
-        if (res.ok) {
-          this.weather = await res.json()
-        } else {
+        const { results } = await getJson(GEOCODING_URL, { name: city, count: 1 })
+        if (!results || !results.length) {
           this.weather = null
-          this.error = this.errorMessage(res.status)
+          this.error = 'City not found.'
+          return
+        }
+
+        const { name, country_code, latitude, longitude } = results[0]
+        const { current } = await getJson(FORECAST_URL, {
+          latitude,
+          longitude,
+          current: 'temperature_2m,weather_code',
+        })
+        this.weather = {
+          place: [name, country_code].filter(Boolean).join(', '),
+          temp: current.temperature_2m,
+          condition: describeWeather(current.weather_code),
         }
       } catch {
         this.weather = null
-        this.error = 'Could not load the weather. Check your connection.'
+        this.error = 'Could not load the weather. Try again later.'
       } finally {
         this.loading = false
       }
-    },
-    errorMessage(status) {
-      if (status === 404) return 'City not found.'
-      if (status === 401) return 'The API key is invalid.'
-      if (status === 429) return 'Too many requests. Try again later.'
-      return 'Could not load the weather. Try again later.'
     },
     formatDate() {
       const d = new Date()
@@ -99,6 +122,7 @@ body {
   font-family: system-ui, sans-serif;
 }
 .app {
+  position: relative;
   background-image: linear-gradient(160deg, #4b79a1, #283e51);
 }
 .app.warm {
@@ -174,6 +198,17 @@ main {
   font-weight: 700;
   font-style: italic;
   text-shadow: 3px 6px rgba(0,0,0,.25);
+}
+.credit {
+  position: absolute;
+  bottom: 10px;
+  width: 100%;
+  color: #fff;
+  font-size: 13px;
+  text-align: center;
+}
+.credit a {
+  color: inherit;
 }
 @media (max-width: 700px) {
   main {
