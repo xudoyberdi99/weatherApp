@@ -247,7 +247,8 @@ main {
   font-size: clamp(104px, 15vw, 190px);
   font-weight: 700;
   line-height: .9;
-  letter-spacing: -.025em;
+  letter-spacing: 0;
+  font-kerning: none;
 }
 .condition {
   font-size: 28px;
